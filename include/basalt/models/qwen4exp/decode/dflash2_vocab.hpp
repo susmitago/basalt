@@ -5,6 +5,7 @@
 
 #include "basalt/core/model_file.hpp"
 #include "basalt/platform/file.hpp"
+#include "basalt/spec/draft_vocab.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -178,13 +179,39 @@ inline std::string draft_list_check(const std::vector<uint8_t>& bytes, int64_t n
     return "";
 }
 
-/// Reads the draft vocabulary file `path` once and checks it (draft_list_check): `out` is a range over the bytes read,
-/// which every drafter then reads in place of the pack's section.  False with `err` otherwise.
+/// Whether the file at `path` is a text list (the form of data/draft-vocab) rather than int32 ids: its first four bytes
+/// hold no zero byte, while an id below 2^24 has one in its top byte.
+inline bool draft_list_is_text(const std::string& path, uint64_t file_bytes) {
+    FileRange head(path);
+    head.bytes = std::min<uint64_t>(file_bytes, 4);
+    std::vector<uint8_t> first;
+    std::string ignored;
+    return head.bytes > 0 && read_range(head, first, ignored) && std::find(first.begin(), first.end(), 0) == first.end();
+}
+
+/// Reads the draft vocabulary file `path`, int32 ids or a text list, and checks it (draft_list_check): `out` is a range
+/// over the ids as int32, held in memory, which every drafter then reads in place of the pack's section.  False with
+/// `err` otherwise.
 inline bool draft_list_read(const std::string& path, int64_t n_vocab, FileRange& out, std::string& err) {
     FileRange file(path);
     uint64_t sz = 0;
     if (!platform::file_size(path, sz)) { err = "cannot open " + path; return false; }
     const uint64_t most = (uint64_t) std::max<int64_t>(n_vocab - Dflash2CtxRows::kRows, 0) * 4;
+    if (draft_list_is_text(path, sz)) {
+        std::vector<int32_t> ids;
+        std::string note;
+        // one chunk as wide as the vocabulary: the ids stay in the file's order
+        err = spec::read_draft_vocab(path, true, (int) n_vocab, (int) n_vocab, 1, ids, note);
+        if (!err.empty()) return false;
+        auto text_ids = std::make_shared<std::vector<uint8_t>>(ids.size() * 4);
+        std::memcpy(text_ids->data(), ids.data(), text_ids->size());
+        err = draft_list_check(*text_ids, n_vocab);
+        if (!err.empty()) return false;
+        file.bytes = text_ids->size();
+        file.held = std::move(text_ids);
+        out = std::move(file);
+        return true;
+    }
     if (sz == 0 || sz % 4 != 0) { err = "not a file of int32 token ids"; return false; }
     if (sz > most) {
         err = std::to_string(sz) + " bytes: more than the " + std::to_string(most) + " a list for a vocabulary of " +

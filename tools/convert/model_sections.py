@@ -600,8 +600,15 @@ class Mtp:
 
 
 def draft_vocab_bytes(path, n_vocab: int | None = None) -> bytes:
-    """A draft vocabulary file: int32 token ids, none outside the vocabulary."""
+    """A draft vocabulary file as int32 token ids, none outside the vocabulary. The file holds them as int32, or as text
+    in the form of data/draft-vocab (whitespace-separated, `#` lines are comments)."""
     data = pathlib.Path(path).read_bytes()
+    if data and 0 not in data[:4]:    # an int32 id below 2^24 has a zero byte
+        words = [w for line in data.splitlines() if not line.startswith(b"#") for w in line.split()]
+        bad = next((w for w in words if not re.fullmatch(rb"[0-9]{1,9}", w)), None)
+        if bad is not None:
+            raise ConvertError(f"{path}: {bad.decode(errors='replace')!r} is not a token id")
+        data = np.array([int(w) for w in words], dtype="<i4").tobytes()
     if len(data) % 4:
         raise ConvertError(f"{path}: not a list of int32 ids ({len(data)} bytes)")
     ids = np.frombuffer(data, dtype="<i4")

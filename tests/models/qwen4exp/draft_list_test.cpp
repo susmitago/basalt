@@ -70,7 +70,7 @@ int main() {
     const std::string huge = write_file("huge", bytes_of(big));
     err.clear();
     check(!draft_list_read(huge, V, r, err) && err.find("bytes: more than") != std::string::npos, "an oversized file: refused by its size");
-    const std::string odd = write_file("odd", std::vector<uint8_t>{1, 2, 3});
+    const std::string odd = write_file("odd", std::vector<uint8_t>{1, 0, 3});
     check(!draft_list_read(odd, V, r, err) && err == "not a file of int32 token ids", "a file not of int32s: refused by its size");
     const std::string bad = write_file("bad", bytes_of({4, 2, 3, 1}));
     check(!draft_list_read(bad, V, r, err) && err == "the ids are not one or two ascending runs", "a malformed file: refused with why");
@@ -87,6 +87,22 @@ int main() {
     check(!read_range_at(r, 16, &third, 8, err), "a read past the held bytes: refused");
     std::vector<int32_t> base;
     check(dflash2_read_list(r, V, 2, base, err) && base == std::vector<int32_t>({2, 6, 30}), "a block drafter reads its base tier");
+    // a text list: the same ids, whatever its size; its header and words are checked
+    const auto text = [&](const std::string& name, const std::string& body) {
+        const std::string path = write_file(name, std::vector<uint8_t>(body.begin(), body.end()));
+        FileRange t;
+        std::vector<uint8_t> got;
+        err.clear();
+        const bool ok = draft_list_read(path, V, t, err) && read_range(t, got, err);
+        std::remove(path.c_str());
+        return ok ? got : std::vector<uint8_t>{};
+    };
+    check(text("text", "# n_vocab=4096\n2 6 30\n1 4\n") == bytes_of(ids), "a text list: the ids it names, in its order");
+    check(text("text4", "2 6 30 1 4\r\n") == bytes_of(ids), "a text list of a multiple of four bytes, CRLF");
+    check(text("short", "7") == bytes_of({7}), "a text list shorter than an int32");
+    check(text("other", "# n_vocab=99\n2 6 30\n").empty() && err.find("99 tokens") != std::string::npos, "a text list for another vocabulary: refused");
+    check(text("word", "2 six 30\n").empty() && err == "'six' is not a token id", "a word in a text list: refused");
+    check(text("runs", "5 3 4 1 2\n").empty() && err == "the ids are not one or two ascending runs", "a text list out of order: refused");
     std::remove(bad.c_str());
     std::remove(good.c_str());
     std::printf("qwen4exp_draft_list_test: %d failures\n", failures);

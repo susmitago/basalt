@@ -696,6 +696,17 @@ class DrafterTest(unittest.TestCase):
         back = ((codes - 1.0) * d).reshape(-1)
         self.assertLess(float(np.abs(back - x).mean()), 0.5 * float(np.abs(x).mean()))
 
+    def test_draft_vocab_as_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "dv.txt"
+            path.write_text("# a list (n_vocab=100)\n3 7 50\n1 4\n")
+            self.assertEqual(S.draft_vocab_bytes(path, 100), np.array([3, 7, 50, 1, 4], dtype="<i4").tobytes())
+            for text, why in (("3 x7\n", "'x7' is not a token id"), ("3 100\n", "outside the vocabulary"),
+                              ("# nothing\n", "empty")):
+                path.write_text(text)
+                with self.assertRaisesRegex(S.ConvertError, why):
+                    S.draft_vocab_bytes(path, 100)
+
     def test_in_a_model(self):
         t = ConvertTest("test_sections")
         t.setUp()
